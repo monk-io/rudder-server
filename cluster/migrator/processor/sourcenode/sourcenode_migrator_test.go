@@ -974,6 +974,14 @@ func (m *mockJobsDB) GetToProcess(ctx context.Context, params jobsdb.GetQueryPar
 	return m.JobsDB.GetToProcess(ctx, params, more)
 }
 
+func (m *mockJobsDB) GetPendingConsumerJobs(ctx context.Context, states []string, params jobsdb.GetQueryParams) (jobsdb.JobsResult, error) {
+	count := m.getToProcessCount.Add(1)
+	if m.getToProcessErr != nil && int(count) <= m.getToProcessFailCount {
+		return jobsdb.JobsResult{}, m.getToProcessErr
+	}
+	return m.JobsDB.GetPendingConsumerJobs(ctx, states, params)
+}
+
 func (m *mockJobsDB) AddReadExcludedPartitionIDs(ctx context.Context, partitionIDs []string) error {
 	count := m.addReadExcludedPartitionIDsCount.Add(1)
 	if m.addReadExcludedPartitionIDsErr != nil && int(count) <= m.addReadExcludedPartitionIDsFailCount {
