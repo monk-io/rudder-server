@@ -1,0 +1,352 @@
+namespace: rudderstack
+
+stack-db:
+  defines: runnable
+  inherits: postgresql/db
+  metadata:
+    name: RudderStack Stack PostgreSQL
+    description: Private PostgreSQL database for the secure production-oriented RudderStack standalone stack.
+    tags: rudderstack, postgres, database, standalone, production
+    website: https://www.postgresql.org/
+    source: https://github.com/postgres/postgres
+    publisher: monk.io
+    private: false
+  variables:
+    version:
+      type: string
+      value: "17"
+      description: Public postgres Docker image tag used by the standalone stack.
+    db_name:
+      type: string
+      env: POSTGRES_DB
+      value: jobsdb
+      description: PostgreSQL database name created for RudderStack.
+    db_user:
+      type: string
+      env: POSTGRES_USER
+      value: rudder
+      description: PostgreSQL user created for RudderStack.
+    db_pass:
+      type: string
+      env: POSTGRES_PASSWORD
+      value: <- $stack-db-password
+      description: Sensitive generated PostgreSQL password; inheriting production templates should use secret("rudderstack-db-password").
+    stack-db-password:
+      type: string
+      value: 9727f5db5a0c089c22132803aaed9df7e55ef42e8dc37db4
+      description: Sensitive generated PostgreSQL password shared by stack database and server.
+  containers:
+    postgres:
+      paths:
+        - <- `${volume-path}/rudderstack-postgres-v2:/var/lib/postgresql/data`
+  services:
+    postgres:
+      container: postgres
+      port: 5432
+      protocol: tcp
+      publish: false
+      description: Private PostgreSQL endpoint consumed by RudderStack server.
+  checks:
+    readiness:
+      code: tcp-check-service("rudderstack/stack-db", "postgres")
+      initialDelay: 10
+      period: 10
+      attempts: 30
+
+stack-metrics:
+  defines: runnable
+  inherits: rudderstack/metrics
+  metadata:
+    name: RudderStack Stack Metrics
+    description: Private statsd exporter for the production-oriented RudderStack standalone stack.
+    tags: rudderstack, statsd, metrics, standalone, production
+  checks:
+    readiness:
+      code: http-get-service("rudderstack/stack-metrics", "metrics", "/metrics") get-member("status") 200
+      initialDelay: 10
+      period: 10
+      attempts: 30
+
+stack-transformer:
+  defines: runnable
+  inherits: rudderstack/transformer
+  metadata:
+    name: RudderStack Stack Transformer
+    description: Private transformer service for the production-oriented RudderStack standalone stack.
+    tags: rudderstack, transformer, standalone, production
+  variables:
+    statsd-server-host:
+      type: string
+      env: STATSD_SERVER_HOST
+      value: <- connection-hostname("statsd")
+      description: statsd hostname resolved from the stack metrics connection.
+    statsd-server-port:
+      type: int
+      env: STATSD_SERVER_PORT
+      value: <- connection-port("statsd")
+      description: statsd port resolved from the stack metrics connection.
+  connections:
+    statsd:
+      target: rudderstack/stack-metrics
+      service: statsd
+      description: Private statsd endpoint used by the stack transformer.
+  depends:
+    wait-for:
+      runnables:
+        - rudderstack/stack-metrics
+      timeout: 120
+  checks:
+    readiness:
+      code: tcp-check-service("rudderstack/stack-transformer", "http")
+      initialDelay: 20
+      period: 10
+      attempts: 60
+
+stack-server:
+  defines: runnable
+  inherits: rudderstack/server
+  metadata:
+    name: RudderStack Stack Server
+    description: Production-oriented RudderStack server exposed only through Monk ingress and backed by private services.
+    tags: rudderstack, server, standalone, production
+  variables:
+    stack-db-password:
+      type: string
+      value: 9727f5db5a0c089c22132803aaed9df7e55ef42e8dc37db4
+      description: Sensitive generated PostgreSQL password shared by stack database and server; inheriting stable deployments should use secret("rudderstack-db-password").
+    jobs-db-host:
+      type: string
+      env: JOBS_DB_HOST
+      value: <- connection-hostname("db")
+      description: PostgreSQL hostname resolved from the stack database connection.
+    jobs-db-port:
+      type: int
+      env: JOBS_DB_PORT
+      value: <- connection-port("db")
+      description: PostgreSQL port resolved from the stack database connection.
+    jobs-db-name:
+      type: string
+      env: JOBS_DB_DB_NAME
+      value: jobsdb
+      description: PostgreSQL database name used by the stack server.
+    jobs-db-user:
+      type: string
+      env: JOBS_DB_USER
+      value: rudder
+      description: PostgreSQL username used by the stack server.
+    jobs-db-password:
+      type: string
+      env: JOBS_DB_PASSWORD
+      value: <- $stack-db-password
+      description: Sensitive PostgreSQL password used by the stack server.
+    backend-config-from-file:
+      type: string
+      env: RSERVER_BACKEND_CONFIG_CONFIG_FROM_FILE
+      value: "true"
+      description: Uses mounted workspace config by default; production inheritors can switch to API-backed config with secret("rudderstack-workspace-token").
+    backend-config-db-cache-enabled:
+      type: string
+      env: RSERVER_BACKEND_CONFIG_DB_CACHE_ENABLED
+      value: "false"
+      description: Disables backend-config database cache for bundled file-backed startup; API-backed production inheritors may enable it.
+    dest-transform-url:
+      type: string
+      env: DEST_TRANSFORM_URL
+      value: <- connection-hostname("transformer") set-tmp("host") connection-port("transformer") set-tmp("port") `http://${host}:${port}`
+      description: Transformer URL resolved from the stack transformer connection.
+    statsd-server-url:
+      type: string
+      env: STATSD_SERVER_URL
+      value: <- connection-hostname("statsd") set-tmp("host") connection-port("statsd") set-tmp("port") `${host}:${port}`
+      description: statsd endpoint resolved from the stack metrics connection.
+  containers:
+    server:
+      paths:
+        - blobs://rudder-workspace-config:/etc/rudderstack
+  services:
+    http:
+      container: server
+      port: <- $http-port
+      protocol: tcp
+      publish: false
+      ingress-routes:
+        rudderstack:
+          path-prefix: /
+      description: RudderStack gateway HTTP endpoint exposed through Monk ingress for production deployments.
+  connections:
+    db:
+      target: rudderstack/stack-db
+      service: postgres
+      description: Private PostgreSQL database used by the stack server.
+    transformer:
+      target: rudderstack/stack-transformer
+      service: http
+      description: Private transformer service used by the stack server.
+    statsd:
+      target: rudderstack/stack-metrics
+      service: statsd
+      description: Private statsd endpoint used by the stack server.
+  depends:
+    wait-for:
+      runnables:
+        - rudderstack/stack-db
+        - rudderstack/stack-transformer
+        - rudderstack/stack-metrics
+      timeout: 180
+  checks:
+    readiness:
+      code: http-get-service("rudderstack/stack-server", "http", "/health") get-member("status") 200
+      initialDelay: 45
+      period: 10
+      attempts: 60
+
+stack:
+  defines: process-group
+  metadata:
+    name: RudderStack Standalone Stack
+    description: Secure production-oriented standalone RudderStack stack with private PostgreSQL, transformer, and metrics services, exposing only RudderStack HTTP through Monk ingress.
+    tags: rudderstack, standalone, production, postgres, cdp
+  variables:
+    stack-db-password:
+      type: string
+      value: 9727f5db5a0c089c22132803aaed9df7e55ef42e8dc37db4
+      description: Sensitive generated PostgreSQL password shared by stack runnables; inheriting stable deployments should use secret("rudderstack-db-password").
+  runnable-list:
+    - rudderstack/stack-metrics
+    - rudderstack/stack-db
+    - rudderstack/stack-transformer
+    - rudderstack/stack-server
+
+stack-local-db:
+  defines: runnable
+  inherits: rudderstack/stack-db
+  metadata:
+    name: RudderStack Local Stack PostgreSQL
+    description: Private PostgreSQL database for the local verification flavor, using a separate local volume.
+    tags: rudderstack, postgres, database, standalone, local
+  containers:
+    postgres:
+      paths:
+        - <- `${volume-path}/rudderstack-postgres-local-v2:/var/lib/postgresql/data`
+  checks:
+    readiness:
+      code: tcp-check-service("rudderstack/stack-local-db", "postgres")
+      initialDelay: 10
+      period: 10
+      attempts: 30
+
+stack-local-metrics:
+  defines: runnable
+  inherits: rudderstack/metrics
+  metadata:
+    name: RudderStack Local Stack Metrics
+    description: Private statsd exporter for the local verification flavor.
+    tags: rudderstack, statsd, metrics, standalone, local
+  checks:
+    readiness:
+      code: http-get-service("rudderstack/stack-local-metrics", "metrics", "/metrics") get-member("status") 200
+      initialDelay: 10
+      period: 10
+      attempts: 30
+
+stack-local-transformer:
+  defines: runnable
+  inherits: rudderstack/transformer
+  metadata:
+    name: RudderStack Local Stack Transformer
+    description: Private transformer service for the local verification flavor.
+    tags: rudderstack, transformer, standalone, local
+  variables:
+    statsd-server-host:
+      type: string
+      env: STATSD_SERVER_HOST
+      value: <- connection-hostname("statsd")
+      description: statsd hostname resolved from the local metrics connection.
+    statsd-server-port:
+      type: int
+      env: STATSD_SERVER_PORT
+      value: <- connection-port("statsd")
+      description: statsd port resolved from the local metrics connection.
+  connections:
+    statsd:
+      target: rudderstack/stack-local-metrics
+      service: statsd
+      description: Private statsd endpoint used by the local transformer.
+  depends:
+    wait-for:
+      runnables:
+        - rudderstack/stack-local-metrics
+      timeout: 120
+  checks:
+    readiness:
+      code: tcp-check-service("rudderstack/stack-local-transformer", "http")
+      initialDelay: 20
+      period: 10
+      attempts: 60
+
+stack-local-server:
+  defines: runnable
+  inherits: rudderstack/stack-server
+  metadata:
+    name: RudderStack Local Stack Server
+    description: Local verification flavor of RudderStack server with a non-privileged published host port because ingress is unavailable locally.
+    tags: rudderstack, server, standalone, local
+  variables:
+    http-port:
+      type: int
+      value: 8080
+      description: Internal RudderStack gateway HTTP port inherited by the local published service override.
+    host-port:
+      type: int
+      value: 18080
+      description: Non-privileged host port published for local external verification.
+  services:
+    http:
+      container: server
+      port: <- $http-port
+      protocol: tcp
+      host-port: <- $host-port
+      description: Locally published RudderStack gateway HTTP endpoint for verification.
+  connections:
+    db:
+      target: rudderstack/stack-local-db
+      service: postgres
+      description: Private PostgreSQL database used by the local server.
+    transformer:
+      target: rudderstack/stack-local-transformer
+      service: http
+      description: Private transformer service used by the local server.
+    statsd:
+      target: rudderstack/stack-local-metrics
+      service: statsd
+      description: Private statsd endpoint used by the local server.
+  depends:
+    wait-for:
+      runnables:
+        - rudderstack/stack-local-db
+        - rudderstack/stack-local-transformer
+        - rudderstack/stack-local-metrics
+      timeout: 180
+  checks:
+    readiness:
+      code: http-get-service("rudderstack/stack-local-server", "http", "/health") get-member("status") 200
+      initialDelay: 45
+      period: 10
+      attempts: 60
+
+stack-local:
+  defines: process-group
+  metadata:
+    name: RudderStack Standalone Stack Local
+    description: Local deployment flavor of the RudderStack standalone stack with a published non-privileged HTTP port for external verification.
+    tags: rudderstack, standalone, local, postgres, cdp
+  variables:
+    stack-db-password:
+      type: string
+      value: 9727f5db5a0c089c22132803aaed9df7e55ef42e8dc37db4
+      description: Sensitive generated PostgreSQL password shared by local stack runnables.
+  runnable-list:
+    - rudderstack/stack-local-metrics
+    - rudderstack/stack-local-db
+    - rudderstack/stack-local-transformer
+    - rudderstack/stack-local-server

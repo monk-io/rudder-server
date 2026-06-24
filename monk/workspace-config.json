@@ -1,0 +1,12 @@
+{
+  "workspaceID": "monk-local-workspace",
+  "sources": [
+    {
+      "id": "monk-local-source",
+      "writeKey": "monk-local-write-key",
+      "enabled": false,
+      "config": {},
+      "internalSecret": {}
+    }
+  ]
+}

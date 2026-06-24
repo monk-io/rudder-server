@@ -1,0 +1,208 @@
+namespace: rudderstack
+
+example-db:
+  defines: runnable
+  inherits: postgresql/db
+  metadata:
+    name: RudderStack Example PostgreSQL
+    description: Private PostgreSQL database demonstrating composition with the reusable RudderStack server component.
+    tags: rudderstack, postgres, database, example
+    website: https://www.postgresql.org/
+    source: https://github.com/postgres/postgres
+    publisher: monk.io
+    private: false
+  variables:
+    version:
+      type: string
+      value: "17"
+      description: Public postgres Docker image tag used by the example database.
+    db_name:
+      type: string
+      env: POSTGRES_DB
+      value: jobsdb
+      description: PostgreSQL database name created for RudderStack.
+    db_user:
+      type: string
+      env: POSTGRES_USER
+      value: rudder
+      description: PostgreSQL user created for RudderStack.
+    db_pass:
+      type: string
+      env: POSTGRES_PASSWORD
+      value: <- $example-db-password
+      description: Sensitive generated PostgreSQL password for the example; inheriting templates should use secret("rudderstack-db-password").
+    example-db-password:
+      type: string
+      value: 4e5ccb3f0627f67d38096b55843cf1bdd2d8169932d0d784
+      description: Sensitive generated PostgreSQL password shared by example database and server.
+  containers:
+    postgres:
+      paths:
+        - <- `${volume-path}/rudderstack-example-postgres-v2:/var/lib/postgresql/data`
+  services:
+    postgres:
+      container: postgres
+      port: 5432
+      protocol: tcp
+      publish: false
+      description: Private PostgreSQL endpoint consumed by the RudderStack example server.
+  checks:
+    readiness:
+      code: tcp-check-service("rudderstack/example-db", "postgres")
+      initialDelay: 10
+      period: 10
+      attempts: 30
+
+example-transformer:
+  defines: runnable
+  inherits: rudderstack/transformer
+  metadata:
+    name: RudderStack Example Transformer
+    description: Transformer service for the RudderStack composition example.
+    tags: rudderstack, transformer, example
+  variables:
+    statsd-server-host:
+      type: string
+      env: STATSD_SERVER_HOST
+      value: <- connection-hostname("statsd")
+      description: statsd hostname resolved from the example metrics connection.
+    statsd-server-port:
+      type: int
+      env: STATSD_SERVER_PORT
+      value: <- connection-port("statsd")
+      description: statsd port resolved from the example metrics connection.
+  connections:
+    statsd:
+      target: rudderstack/example-metrics
+      service: statsd
+      description: Private statsd endpoint used by the transformer.
+  depends:
+    wait-for:
+      runnables:
+        - rudderstack/example-metrics
+      timeout: 120
+  checks:
+    readiness:
+      code: tcp-check-service("rudderstack/example-transformer", "http")
+      initialDelay: 20
+      period: 10
+      attempts: 60
+
+example-metrics:
+  defines: runnable
+  inherits: rudderstack/metrics
+  metadata:
+    name: RudderStack Example Metrics
+    description: statsd exporter for the RudderStack composition example.
+    tags: rudderstack, statsd, metrics, example
+  checks:
+    readiness:
+      code: http-get-service("rudderstack/example-metrics", "metrics", "/metrics") get-member("status") 200
+      initialDelay: 10
+      period: 10
+      attempts: 30
+
+example-server:
+  defines: runnable
+  inherits: rudderstack/server
+  metadata:
+    name: RudderStack Example Server
+    description: RudderStack server example wired to PostgreSQL, transformer, and statsd exporter through Monk connections.
+    tags: rudderstack, server, example
+  variables:
+    example-db-password:
+      type: string
+      value: 4e5ccb3f0627f67d38096b55843cf1bdd2d8169932d0d784
+      description: Sensitive generated PostgreSQL password shared by example database and server.
+    jobs-db-host:
+      type: string
+      env: JOBS_DB_HOST
+      value: <- connection-hostname("db")
+      description: PostgreSQL hostname resolved from the example database connection.
+    jobs-db-port:
+      type: int
+      env: JOBS_DB_PORT
+      value: <- connection-port("db")
+      description: PostgreSQL port resolved from the example database connection.
+    jobs-db-name:
+      type: string
+      env: JOBS_DB_DB_NAME
+      value: jobsdb
+      description: PostgreSQL database name used by the example server.
+    jobs-db-user:
+      type: string
+      env: JOBS_DB_USER
+      value: rudder
+      description: PostgreSQL username used by the example server.
+    jobs-db-password:
+      type: string
+      env: JOBS_DB_PASSWORD
+      value: <- $example-db-password
+      description: Sensitive generated PostgreSQL password used by the example server.
+    backend-config-from-file:
+      type: string
+      env: RSERVER_BACKEND_CONFIG_CONFIG_FROM_FILE
+      value: "true"
+      description: Uses the mounted minimal workspace config for the example so no RudderStack API token is required.
+    backend-config-db-cache-enabled:
+      type: string
+      env: RSERVER_BACKEND_CONFIG_DB_CACHE_ENABLED
+      value: "false"
+      description: Disables backend-config database cache for file-backed example startup.
+    dest-transform-url:
+      type: string
+      env: DEST_TRANSFORM_URL
+      value: <- connection-hostname("transformer") set-tmp("host") connection-port("transformer") set-tmp("port") `http://${host}:${port}`
+      description: Transformer URL resolved from the example transformer connection.
+    statsd-server-url:
+      type: string
+      env: STATSD_SERVER_URL
+      value: <- connection-hostname("statsd") set-tmp("host") connection-port("statsd") set-tmp("port") `${host}:${port}`
+      description: statsd endpoint resolved from the example metrics connection.
+  containers:
+    server:
+      paths:
+        - blobs://rudder-workspace-config:/etc/rudderstack
+  connections:
+    db:
+      target: rudderstack/example-db
+      service: postgres
+      description: Private PostgreSQL database used by the example server.
+    transformer:
+      target: rudderstack/example-transformer
+      service: http
+      description: Private transformer service used by the example server.
+    statsd:
+      target: rudderstack/example-metrics
+      service: statsd
+      description: Private statsd endpoint used by the example server.
+  depends:
+    wait-for:
+      runnables:
+        - rudderstack/example-db
+        - rudderstack/example-transformer
+        - rudderstack/example-metrics
+      timeout: 180
+  checks:
+    readiness:
+      code: http-get-service("rudderstack/example-server", "http", "/health") get-member("status") 200
+      initialDelay: 45
+      period: 10
+      attempts: 60
+
+example:
+  defines: process-group
+  metadata:
+    name: RudderStack Component Example
+    description: Minimal composition example proving the reusable RudderStack server component with self-hosted PostgreSQL.
+    tags: rudderstack, example, postgres, component
+  variables:
+    example-db-password:
+      type: string
+      value: 4e5ccb3f0627f67d38096b55843cf1bdd2d8169932d0d784
+      description: Sensitive generated PostgreSQL password shared by example runnables.
+  runnable-list:
+    - rudderstack/example-metrics
+    - rudderstack/example-db
+    - rudderstack/example-transformer
+    - rudderstack/example-server
