@@ -1,0 +1,5 @@
+LOAD rudder-server.yaml
+LOAD rudder-server-example.yaml
+LOAD rudder-server-stack.yaml
+BLOBS rudder-workspace-config:monk
+ENTRY rudderstack/stack-local

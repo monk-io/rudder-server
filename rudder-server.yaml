@@ -1,0 +1,198 @@
+namespace: rudderstack
+
+server:
+  defines: runnable
+  metadata:
+    name: RudderStack Server
+    description: |
+      Reusable RudderStack server component using the public rudderlabs/rudder-server image.
+      The server expects an external PostgreSQL connection named `db`; compatible Monk
+      packages include self-hosted `postgresql/db` or hosted PostgreSQL packages such as Neon.
+      Runtime transformer and statsd endpoints are supplied through Monk connections.
+    tags: rudderstack, rudder-server, cdp, customer-data, component
+    website: https://www.rudderstack.com/
+    source: https://github.com/rudderlabs/rudder-server
+    publisher: monk.io
+    private: false
+  variables:
+    server-image-tag:
+      type: string
+      value: latest
+      description: Public rudderlabs/rudder-server Docker image tag to run.
+    app-type:
+      type: string
+      env: APP_TYPE
+      value: embedded
+      description: RudderStack app mode. Embedded runs gateway, processor, and router in one process.
+    jobs-db-host:
+      type: string
+      env: JOBS_DB_HOST
+      value: ""
+      description: PostgreSQL hostname. Inheriting templates must set this from connection-hostname("db").
+    jobs-db-port:
+      type: int
+      env: JOBS_DB_PORT
+      value: 5432
+      description: PostgreSQL TCP port. Inheriting templates should set this from connection-port("db").
+    jobs-db-name:
+      type: string
+      env: JOBS_DB_DB_NAME
+      value: jobsdb
+      description: PostgreSQL database name used by RudderStack jobs and metadata.
+    jobs-db-user:
+      type: string
+      env: JOBS_DB_USER
+      value: rudder
+      description: PostgreSQL username used by RudderStack.
+    jobs-db-password:
+      type: string
+      env: JOBS_DB_PASSWORD
+      value: ""
+      description: Sensitive PostgreSQL password. Inheriting templates must set this from a generated value or secret("rudderstack-db-password") using a plain secret name.
+    jobs-db-ssl-mode:
+      type: string
+      env: JOBS_DB_SSL_MODE
+      value: disable
+      description: PostgreSQL SSL mode; use require or verify-full when connecting to managed databases.
+    config-backend-url:
+      type: string
+      env: CONFIG_BACKEND_URL
+      value: https://api.rudderstack.com
+      description: RudderStack control plane API URL used when not loading workspace config from file.
+    workspace-token:
+      type: string
+      env: WORKSPACE_TOKEN
+      value: ""
+      description: Sensitive RudderStack workspace token. Inheriting templates that use API-backed config must set secret("rudderstack-workspace-token") using a plain secret name.
+    backend-config-from-file:
+      type: string
+      env: RSERVER_BACKEND_CONFIG_CONFIG_FROM_FILE
+      value: "false"
+      description: Enables loading workspace config from a mounted JSON file instead of the RudderStack API.
+    backend-config-json-path:
+      type: string
+      env: RSERVER_BACKEND_CONFIG_CONFIG_JSONPATH
+      value: /etc/rudderstack/workspace-config.json
+      description: Container path to workspaceConfig.json when backend-config-from-file is true.
+    backend-config-db-cache-enabled:
+      type: string
+      env: RSERVER_BACKEND_CONFIG_DB_CACHE_ENABLED
+      value: "true"
+      description: Enables backend-config database cache. File-backed local examples disable it because the workspace identity is loaded from the mounted file.
+    dest-transform-url:
+      type: string
+      env: DEST_TRANSFORM_URL
+      value: ""
+      description: Destination transformer URL. Inheriting templates must set this from the `transformer` connection.
+    statsd-server-url:
+      type: string
+      env: STATSD_SERVER_URL
+      value: ""
+      description: statsd host:port endpoint. Inheriting templates must set this from the `statsd` connection.
+    shopify-webhook-source-list:
+      type: string
+      env: RSERVER_GATEWAY_WEBHOOK_SOURCE_LIST_FOR_PARSING_PARAMS
+      value: Shopify
+      description: Required RudderStack webhook source list value from the upstream Docker deployment.
+    http-port:
+      type: int
+      value: 8080
+      description: Internal RudderStack gateway HTTP port.
+  containers:
+    server:
+      image: rudderlabs/rudder-server
+      image-tag: <- $server-image-tag
+      restart: unless-stopped
+      bash: |
+        /bin/sh -ec 'exec /wait-for "$JOBS_DB_HOST:$JOBS_DB_PORT" -- /rudder-server'
+  services:
+    http:
+      container: server
+      port: <- $http-port
+      protocol: tcp
+      publish: false
+      description: Private RudderStack gateway HTTP endpoint for health checks and event ingestion.
+
+transformer:
+  defines: runnable
+  metadata:
+    name: RudderStack Transformer
+    description: Public RudderStack transformer service used by rudder-server for destination transformations.
+    tags: rudderstack, transformer, cdp, component
+    website: https://www.rudderstack.com/
+    source: https://github.com/rudderlabs/rudder-transformer
+    publisher: monk.io
+    private: false
+  variables:
+    transformer-image-tag:
+      type: string
+      value: latest
+      description: Public rudderstack/rudder-transformer Docker image tag to run.
+    statsd-server-host:
+      type: string
+      env: STATSD_SERVER_HOST
+      value: ""
+      description: statsd hostname. Inheriting templates must set this from connection-hostname("statsd").
+    statsd-server-port:
+      type: int
+      env: STATSD_SERVER_PORT
+      value: 9125
+      description: statsd UDP port. Inheriting templates should set this from connection-port("statsd").
+    transformer-port:
+      type: int
+      value: 9090
+      description: Internal transformer HTTP port.
+  containers:
+    transformer:
+      image: rudderstack/rudder-transformer
+      image-tag: <- $transformer-image-tag
+      restart: unless-stopped
+  services:
+    http:
+      container: transformer
+      port: <- $transformer-port
+      protocol: tcp
+      publish: false
+      description: Private RudderStack transformer HTTP API consumed by rudder-server.
+
+metrics:
+  defines: runnable
+  metadata:
+    name: RudderStack StatsD Exporter
+    description: Prometheus statsd exporter used as the metrics sink required by RudderStack Docker deployment.
+    tags: rudderstack, statsd, prometheus, metrics, component
+    website: https://github.com/prometheus/statsd_exporter
+    source: https://github.com/prometheus/statsd_exporter
+    publisher: monk.io
+    private: false
+  variables:
+    metrics-image-tag:
+      type: string
+      value: v0.22.4
+      description: Public prom/statsd-exporter Docker image tag to run.
+    statsd-port:
+      type: int
+      value: 9125
+      description: Internal statsd UDP port consumed by RudderStack services.
+    metrics-port:
+      type: int
+      value: 9102
+      description: Internal Prometheus HTTP metrics port.
+  containers:
+    metrics:
+      image: prom/statsd-exporter
+      image-tag: <- $metrics-image-tag
+      restart: unless-stopped
+  services:
+    statsd:
+      container: metrics
+      port: <- $statsd-port
+      protocol: udp
+      publish: false
+      description: Private statsd UDP endpoint consumed by RudderStack services.
+    metrics:
+      container: metrics
+      port: <- $metrics-port
+      protocol: tcp
+      publish: false
+      description: Private Prometheus metrics endpoint for operational scraping.
