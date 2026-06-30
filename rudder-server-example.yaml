@@ -37,8 +37,12 @@ example-db:
       description: Sensitive generated PostgreSQL password shared by example database and server.
   containers:
     postgres:
-      paths:
-        - <- `${volume-path}/rudderstack-example-postgres-v2:/var/lib/postgresql/data`
+      mounted-volumes:
+        postgres-data:
+          path: /var/lib/postgresql/data
+  volumes:
+    postgres-data:
+      kind: local
   services:
     postgres:
       container: postgres

@@ -37,8 +37,12 @@ stack-db:
       description: Sensitive generated PostgreSQL password shared by stack database and server.
   containers:
     postgres:
-      paths:
-        - <- `${volume-path}/rudderstack-postgres-v2:/var/lib/postgresql/data`
+      mounted-volumes:
+        postgres-data:
+          path: /var/lib/postgresql/data
+  volumes:
+    postgres-data:
+      kind: local
   services:
     postgres:
       container: postgres
@@ -224,10 +228,6 @@ stack-local-db:
     name: RudderStack Local Stack PostgreSQL
     description: Private PostgreSQL database for the local verification flavor, using a separate local volume.
     tags: rudderstack, postgres, database, standalone, local
-  containers:
-    postgres:
-      paths:
-        - <- `${volume-path}/rudderstack-postgres-local-v2:/var/lib/postgresql/data`
   checks:
     readiness:
       code: tcp-check-service("rudderstack/stack-local-db", "postgres")
