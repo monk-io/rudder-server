@@ -2,7 +2,7 @@ namespace: rudderstack
 
 stack-db:
   defines: runnable
-  inherits: postgresql/db
+  inherits: postgresql/db-v17
   metadata:
     name: RudderStack Stack PostgreSQL
     description: Private PostgreSQL database for the secure production-oriented RudderStack standalone stack.
@@ -35,14 +35,6 @@ stack-db:
       type: string
       value: 9727f5db5a0c089c22132803aaed9df7e55ef42e8dc37db4
       description: Sensitive generated PostgreSQL password shared by stack database and server.
-  containers:
-    postgres:
-      mounted-volumes:
-        postgres-data:
-          path: /var/lib/postgresql/data
-  volumes:
-    postgres-data:
-      kind: local
   services:
     postgres:
       container: postgres
