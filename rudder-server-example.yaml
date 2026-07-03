@@ -2,7 +2,7 @@ namespace: rudderstack
 
 example-db:
   defines: runnable
-  inherits: postgresql/db
+  inherits: postgresql/db-v17
   metadata:
     name: RudderStack Example PostgreSQL
     description: Private PostgreSQL database demonstrating composition with the reusable RudderStack server component.
@@ -35,10 +35,6 @@ example-db:
       type: string
       value: 4e5ccb3f0627f67d38096b55843cf1bdd2d8169932d0d784
       description: Sensitive generated PostgreSQL password shared by example database and server.
-  containers:
-    postgres:
-      paths:
-        - <- `${volume-path}/rudderstack-example-postgres-v2:/var/lib/postgresql/data`
   services:
     postgres:
       container: postgres
